@@ -3,20 +3,38 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Assured — NQF Compliance Platform API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: dashboard
+    description: Readiness cockpit and summary
+  - name: obligations
+    description: NQF obligation register
+  - name: policies
+    description: Policy currency management
+  - name: incidents
+    description: Incident and notification management
+  - name: ratios
+    description: Educator-to-child ratio tracking
+  - name: records
+    description: Mandated records completeness
+  - name: qip
+    description: Quality Improvement Plan
+  - name: approvals
+    description: Approval queue for agent-proposed actions
+  - name: audit-log
+    description: Immutable platform audit log
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,13 +42,1360 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  # ── DASHBOARD ──────────────────────────────────────────────────
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      tags: [dashboard]
+      summary: Get the live readiness cockpit summary
+      responses:
+        "200":
+          description: Dashboard summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+
+  /dashboard/obligations-by-area:
+    get:
+      operationId: getObligationsByArea
+      tags: [dashboard]
+      summary: Obligation counts grouped by NQS quality area
+      responses:
+        "200":
+          description: Counts per quality area
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ObligationAreaCount"
+
+  /dashboard/recent-activity:
+    get:
+      operationId: getRecentActivity
+      tags: [dashboard]
+      summary: Recent audit log events for the activity feed
+      responses:
+        "200":
+          description: Recent activity items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ActivityItem"
+
+  # ── OBLIGATIONS ────────────────────────────────────────────────
+  /obligations:
+    get:
+      operationId: listObligations
+      tags: [obligations]
+      summary: List all obligations
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [compliant, at_risk, breached, unknown]
+        - in: query
+          name: area
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of obligations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Obligation"
+    post:
+      operationId: createObligation
+      tags: [obligations]
+      summary: Create a new obligation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObligationInput"
+      responses:
+        "201":
+          description: Created obligation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Obligation"
+
+  /obligations/{id}:
+    get:
+      operationId: getObligation
+      tags: [obligations]
+      summary: Get a single obligation
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Obligation detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Obligation"
+        "404":
+          description: Not found
+    patch:
+      operationId: updateObligation
+      tags: [obligations]
+      summary: Update an obligation status or details
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObligationUpdate"
+      responses:
+        "200":
+          description: Updated obligation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Obligation"
+
+  # ── POLICIES ───────────────────────────────────────────────────
+  /policies:
+    get:
+      operationId: listPolicies
+      tags: [policies]
+      summary: List all policies
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [current, review_due, superseded]
+      responses:
+        "200":
+          description: List of policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Policy"
+    post:
+      operationId: createPolicy
+      tags: [policies]
+      summary: Create a new policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolicyInput"
+      responses:
+        "201":
+          description: Created policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+
+  /policies/{id}:
+    get:
+      operationId: getPolicy
+      tags: [policies]
+      summary: Get policy detail with version history
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Policy detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+        "404":
+          description: Not found
+    patch:
+      operationId: updatePolicy
+      tags: [policies]
+      summary: Update policy metadata or mark reviewed
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolicyUpdate"
+      responses:
+        "200":
+          description: Updated policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+
+  /policies/{id}/flag-superseded:
+    post:
+      operationId: flagPolicySuperseded
+      tags: [policies]
+      summary: Flag a policy as superseded by a regulatory change
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupersedeFlag"
+      responses:
+        "200":
+          description: Policy flagged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Policy"
+
+  # ── INCIDENTS ──────────────────────────────────────────────────
+  /incidents:
+    get:
+      operationId: listIncidents
+      tags: [incidents]
+      summary: List incidents
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [open, notified, closed, overdue]
+      responses:
+        "200":
+          description: List of incidents
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Incident"
+    post:
+      operationId: createIncident
+      tags: [incidents]
+      summary: Create and classify a new incident
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IncidentInput"
+      responses:
+        "201":
+          description: Created incident
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+
+  /incidents/{id}:
+    get:
+      operationId: getIncident
+      tags: [incidents]
+      summary: Get incident detail with notification deadline
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Incident detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+        "404":
+          description: Not found
+    patch:
+      operationId: updateIncident
+      tags: [incidents]
+      summary: Update incident status or details
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IncidentUpdate"
+      responses:
+        "200":
+          description: Updated incident
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+
+  /incidents/{id}/mark-notified:
+    post:
+      operationId: markIncidentNotified
+      tags: [incidents]
+      summary: Mark regulator notification as submitted (human gate)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationSubmission"
+      responses:
+        "200":
+          description: Incident marked notified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+
+  # ── RATIO SNAPSHOTS ────────────────────────────────────────────
+  /ratios/current:
+    get:
+      operationId: getCurrentRatios
+      tags: [ratios]
+      summary: Get current live ratio status per room
+      responses:
+        "200":
+          description: Current ratio status
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RatioStatus"
+
+  /ratios/snapshots:
+    get:
+      operationId: listRatioSnapshots
+      tags: [ratios]
+      summary: Historical ratio snapshots
+      parameters:
+        - in: query
+          name: roomId
+          schema:
+            type: string
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: to
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Ratio snapshot history
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RatioSnapshot"
+    post:
+      operationId: createRatioSnapshot
+      tags: [ratios]
+      summary: Record a ratio snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RatioSnapshotInput"
+      responses:
+        "201":
+          description: Snapshot recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RatioSnapshot"
+
+  /ratios/qualifications:
+    get:
+      operationId: listQualificationStatuses
+      tags: [ratios]
+      summary: Educator qualification and certification status
+      responses:
+        "200":
+          description: Qualification statuses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EducatorQualification"
+
+  # ── RECORDS ────────────────────────────────────────────────────
+  /records/readiness:
+    get:
+      operationId: getRecordsReadiness
+      tags: [records]
+      summary: Live mandated-records completeness posture
+      responses:
+        "200":
+          description: Records readiness
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordsReadiness"
+
+  /records/items:
+    get:
+      operationId: listRecordItems
+      tags: [records]
+      summary: List all mandated record items with status
+      parameters:
+        - in: query
+          name: category
+          schema:
+            type: string
+            enum: [enrolment, wwcc, staff, medical, attendance]
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [complete, missing, expiring, expired]
+      responses:
+        "200":
+          description: Record items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RecordItem"
+    post:
+      operationId: createRecordItem
+      tags: [records]
+      summary: Add or update a mandated record item
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordItemInput"
+      responses:
+        "201":
+          description: Record item created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordItem"
+
+  /records/items/{id}:
+    patch:
+      operationId: updateRecordItem
+      tags: [records]
+      summary: Update a record item
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordItemUpdate"
+      responses:
+        "200":
+          description: Updated record item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordItem"
+
+  # ── QIP ────────────────────────────────────────────────────────
+  /qip:
+    get:
+      operationId: listQipItems
+      tags: [qip]
+      summary: List QIP items by NQS quality area
+      parameters:
+        - in: query
+          name: qualityArea
+          schema:
+            type: string
+      responses:
+        "200":
+          description: QIP items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/QipItem"
+    post:
+      operationId: createQipItem
+      tags: [qip]
+      summary: Create a QIP item or improvement action
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QipItemInput"
+      responses:
+        "201":
+          description: Created QIP item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QipItem"
+
+  /qip/{id}:
+    patch:
+      operationId: updateQipItem
+      tags: [qip]
+      summary: Update QIP item progress or evidence
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QipItemUpdate"
+      responses:
+        "200":
+          description: Updated QIP item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QipItem"
+
+  /qip/summary:
+    get:
+      operationId: getQipSummary
+      tags: [qip]
+      summary: QIP evidence coverage by quality area
+      responses:
+        "200":
+          description: QIP coverage summary
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/QipAreaCoverage"
+
+  # ── APPROVALS ──────────────────────────────────────────────────
+  /approvals:
+    get:
+      operationId: listApprovalRequests
+      tags: [approvals]
+      summary: List pending approval requests
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+      responses:
+        "200":
+          description: Approval requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApprovalRequest"
+    post:
+      operationId: createApprovalRequest
+      tags: [approvals]
+      summary: Create an approval request for an agent-proposed action
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalRequestInput"
+      responses:
+        "201":
+          description: Created approval request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalRequest"
+
+  /approvals/{id}/decide:
+    post:
+      operationId: decideApproval
+      tags: [approvals]
+      summary: Approve or reject a pending request
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalDecision"
+      responses:
+        "200":
+          description: Decision recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalRequest"
+
+  # ── AUDIT LOG ──────────────────────────────────────────────────
+  /audit-log:
+    get:
+      operationId: listAuditLog
+      tags: [audit-log]
+      summary: Query the immutable platform audit log
+      parameters:
+        - in: query
+          name: entity
+          schema:
+            type: string
+        - in: query
+          name: actor
+          schema:
+            type: string
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: to
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditLogEntry"
+
 components:
   schemas:
     HealthStatus:
       type: object
+      required: [status]
       properties:
         status:
           type: string
-      required:
-        - status
 
+    # ── DASHBOARD ────────────────────────────────────────────────
+    DashboardSummary:
+      type: object
+      required: [overallPosture, ratios, policies, incidents, records, pendingApprovals, openIncidents, expiringItems]
+      properties:
+        overallPosture:
+          type: string
+          enum: [green, amber, red]
+        ratios:
+          $ref: "#/components/schemas/PostureTile"
+        policies:
+          $ref: "#/components/schemas/PostureTile"
+        incidents:
+          $ref: "#/components/schemas/PostureTile"
+        records:
+          $ref: "#/components/schemas/PostureTile"
+        pendingApprovals:
+          type: integer
+        openIncidents:
+          type: integer
+        expiringItems:
+          type: integer
+
+    PostureTile:
+      type: object
+      required: [posture, summary, count]
+      properties:
+        posture:
+          type: string
+          enum: [green, amber, red]
+        summary:
+          type: string
+        count:
+          type: integer
+
+    ObligationAreaCount:
+      type: object
+      required: [area, compliant, atRisk, breached]
+      properties:
+        area:
+          type: string
+        compliant:
+          type: integer
+        atRisk:
+          type: integer
+        breached:
+          type: integer
+
+    ActivityItem:
+      type: object
+      required: [id, action, entity, entityId, actor, timestamp]
+      properties:
+        id:
+          type: integer
+        action:
+          type: string
+        entity:
+          type: string
+        entityId:
+          type: string
+        actor:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        detail:
+          type: ["string", "null"]
+
+    # ── OBLIGATIONS ──────────────────────────────────────────────
+    Obligation:
+      type: object
+      required: [id, title, sourceType, sourceRef, status, owningAgent, createdAt]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        sourceType:
+          type: string
+          enum: [nqs_element, national_regulation, policy]
+        sourceRef:
+          type: string
+        status:
+          type: string
+          enum: [compliant, at_risk, breached, unknown]
+        owningAgent:
+          type: string
+          enum: [ratios, policy, incident, records, qip]
+        qualityArea:
+          type: ["string", "null"]
+        evidenceCount:
+          type: integer
+        lastCheckedAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    ObligationInput:
+      type: object
+      required: [title, sourceType, sourceRef, owningAgent]
+      properties:
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        sourceType:
+          type: string
+          enum: [nqs_element, national_regulation, policy]
+        sourceRef:
+          type: string
+        owningAgent:
+          type: string
+          enum: [ratios, policy, incident, records, qip]
+        qualityArea:
+          type: string
+
+    ObligationUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [compliant, at_risk, breached, unknown]
+        qualityArea:
+          type: string
+
+    # ── POLICIES ─────────────────────────────────────────────────
+    Policy:
+      type: object
+      required: [id, title, status, reviewCadenceDays, createdAt]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [current, review_due, superseded]
+        obligationRef:
+          type: ["string", "null"]
+        reviewCadenceDays:
+          type: integer
+        lastReviewedAt:
+          type: ["string", "null"]
+          format: date-time
+        nextReviewDue:
+          type: ["string", "null"]
+          format: date-time
+        supersededReason:
+          type: ["string", "null"]
+        currentVersion:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PolicyInput:
+      type: object
+      required: [title, reviewCadenceDays]
+      properties:
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        obligationRef:
+          type: string
+        reviewCadenceDays:
+          type: integer
+
+    PolicyUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [current, review_due, superseded]
+        reviewCadenceDays:
+          type: integer
+        lastReviewedAt:
+          type: string
+          format: date-time
+
+    SupersedeFlag:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+        regulatoryRef:
+          type: string
+
+    # ── INCIDENTS ────────────────────────────────────────────────
+    Incident:
+      type: object
+      required: [id, title, category, status, occurredAt, createdAt]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        category:
+          type: string
+          enum: [serious_injury, death, missing_child, emergency, illness, natural_disaster, other]
+        reg176Category:
+          type: ["string", "null"]
+        requiresNotification:
+          type: boolean
+        notificationWindowHours:
+          type: ["integer", "null"]
+        notificationDeadline:
+          type: ["string", "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [open, notified, closed, overdue]
+        notifiedAt:
+          type: ["string", "null"]
+          format: date-time
+        notifiedBy:
+          type: ["string", "null"]
+        occurredAt:
+          type: string
+          format: date-time
+        hoursUntilDeadline:
+          type: ["number", "null"]
+        createdAt:
+          type: string
+          format: date-time
+
+    IncidentInput:
+      type: object
+      required: [title, category, occurredAt]
+      properties:
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        category:
+          type: string
+          enum: [serious_injury, death, missing_child, emergency, illness, natural_disaster, other]
+        occurredAt:
+          type: string
+          format: date-time
+
+    IncidentUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [open, notified, closed, overdue]
+
+    NotificationSubmission:
+      type: object
+      required: [submittedBy]
+      properties:
+        submittedBy:
+          type: string
+          minLength: 1
+        notes:
+          type: string
+
+    # ── RATIOS ───────────────────────────────────────────────────
+    RatioStatus:
+      type: object
+      required: [roomId, roomName, childrenPresent, educatorsPresent, requiredRatio, actualRatio, compliant, checkedAt]
+      properties:
+        roomId:
+          type: string
+        roomName:
+          type: string
+        ageGroup:
+          type: string
+        childrenPresent:
+          type: integer
+        educatorsPresent:
+          type: integer
+        requiredRatio:
+          type: string
+        actualRatio:
+          type: string
+        compliant:
+          type: boolean
+        breach:
+          type: ["string", "null"]
+        checkedAt:
+          type: string
+          format: date-time
+
+    RatioSnapshot:
+      type: object
+      required: [id, roomId, roomName, childrenPresent, educatorsPresent, requiredRatio, actualRatio, compliant, timestamp]
+      properties:
+        id:
+          type: integer
+        roomId:
+          type: string
+        roomName:
+          type: string
+        childrenPresent:
+          type: integer
+        educatorsPresent:
+          type: integer
+        requiredRatio:
+          type: string
+        actualRatio:
+          type: string
+        compliant:
+          type: boolean
+        breach:
+          type: ["string", "null"]
+        timestamp:
+          type: string
+          format: date-time
+
+    RatioSnapshotInput:
+      type: object
+      required: [roomId, roomName, childrenPresent, educatorsPresent, requiredRatio]
+      properties:
+        roomId:
+          type: string
+        roomName:
+          type: string
+        ageGroup:
+          type: string
+        childrenPresent:
+          type: integer
+        educatorsPresent:
+          type: integer
+        requiredRatio:
+          type: string
+
+    EducatorQualification:
+      type: object
+      required: [id, educatorName, roomId, roomName, qualification, firstAidExpiry, wwccExpiry, wwccStatus, qualified]
+      properties:
+        id:
+          type: integer
+        educatorName:
+          type: string
+        roomId:
+          type: string
+        roomName:
+          type: string
+        qualification:
+          type: string
+        firstAidExpiry:
+          type: ["string", "null"]
+          format: date
+        wwccExpiry:
+          type: ["string", "null"]
+          format: date
+        wwccStatus:
+          type: string
+          enum: [valid, expiring, expired, missing]
+        anaphylaxisExpiry:
+          type: ["string", "null"]
+          format: date
+        asthmaExpiry:
+          type: ["string", "null"]
+          format: date
+        qualified:
+          type: boolean
+
+    # ── RECORDS ──────────────────────────────────────────────────
+    RecordsReadiness:
+      type: object
+      required: [overallScore, categories]
+      properties:
+        overallScore:
+          type: number
+        overallPosture:
+          type: string
+          enum: [green, amber, red]
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecordCategoryStatus"
+
+    RecordCategoryStatus:
+      type: object
+      required: [category, total, complete, missing, expiring]
+      properties:
+        category:
+          type: string
+          enum: [enrolment, wwcc, staff, medical, attendance]
+        total:
+          type: integer
+        complete:
+          type: integer
+        missing:
+          type: integer
+        expiring:
+          type: integer
+        posture:
+          type: string
+          enum: [green, amber, red]
+
+    RecordItem:
+      type: object
+      required: [id, category, subject, status, createdAt]
+      properties:
+        id:
+          type: integer
+        category:
+          type: string
+          enum: [enrolment, wwcc, staff, medical, attendance]
+        subject:
+          type: string
+        description:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [complete, missing, expiring, expired]
+        expiryDate:
+          type: ["string", "null"]
+          format: date
+        notes:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    RecordItemInput:
+      type: object
+      required: [category, subject, status]
+      properties:
+        category:
+          type: string
+          enum: [enrolment, wwcc, staff, medical, attendance]
+        subject:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        status:
+          type: string
+          enum: [complete, missing, expiring, expired]
+        expiryDate:
+          type: string
+          format: date
+        notes:
+          type: string
+
+    RecordItemUpdate:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [complete, missing, expiring, expired]
+        expiryDate:
+          type: string
+          format: date
+        notes:
+          type: string
+
+    # ── QIP ──────────────────────────────────────────────────────
+    QipItem:
+      type: object
+      required: [id, qualityArea, element, goal, progress, createdAt]
+      properties:
+        id:
+          type: integer
+        qualityArea:
+          type: string
+        element:
+          type: string
+        goal:
+          type: string
+        strategies:
+          type: ["string", "null"]
+        progress:
+          type: string
+          enum: [not_started, in_progress, achieved]
+        evidenceNotes:
+          type: ["string", "null"]
+        targetDate:
+          type: ["string", "null"]
+          format: date
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    QipItemInput:
+      type: object
+      required: [qualityArea, element, goal]
+      properties:
+        qualityArea:
+          type: string
+          minLength: 1
+        element:
+          type: string
+          minLength: 1
+        goal:
+          type: string
+          minLength: 1
+        strategies:
+          type: string
+        targetDate:
+          type: string
+          format: date
+
+    QipItemUpdate:
+      type: object
+      properties:
+        goal:
+          type: string
+        strategies:
+          type: string
+        progress:
+          type: string
+          enum: [not_started, in_progress, achieved]
+        evidenceNotes:
+          type: string
+        targetDate:
+          type: string
+          format: date
+
+    QipAreaCoverage:
+      type: object
+      required: [qualityArea, total, achieved, inProgress, notStarted]
+      properties:
+        qualityArea:
+          type: string
+        total:
+          type: integer
+        achieved:
+          type: integer
+        inProgress:
+          type: integer
+        notStarted:
+          type: integer
+        coveragePercent:
+          type: number
+
+    # ── APPROVALS ────────────────────────────────────────────────
+    ApprovalRequest:
+      type: object
+      required: [id, actionType, description, riskTier, status, requestedBy, createdAt]
+      properties:
+        id:
+          type: integer
+        actionType:
+          type: string
+        description:
+          type: string
+        riskTier:
+          type: integer
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        requestedBy:
+          type: string
+        decidedBy:
+          type: ["string", "null"]
+        decidedAt:
+          type: ["string", "null"]
+          format: date-time
+        notes:
+          type: ["string", "null"]
+        entityType:
+          type: ["string", "null"]
+        entityId:
+          type: ["integer", "null"]
+        deadline:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    ApprovalRequestInput:
+      type: object
+      required: [actionType, description, riskTier, requestedBy]
+      properties:
+        actionType:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          minLength: 1
+        riskTier:
+          type: integer
+        requestedBy:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: integer
+        deadline:
+          type: string
+          format: date-time
+
+    ApprovalDecision:
+      type: object
+      required: [decision, decidedBy]
+      properties:
+        decision:
+          type: string
+          enum: [approved, rejected]
+        decidedBy:
+          type: string
+          minLength: 1
+        notes:
+          type: string
+
+    # ── AUDIT LOG ────────────────────────────────────────────────
+    AuditLogEntry:
+      type: object
+      required: [id, action, entity, entityId, actor, timestamp]
+      properties:
+        id:
+          type: integer
+        action:
+          type: string
+        entity:
+          type: string
+        entityId:
+          type: string
+        actor:
+          type: string
+        actorRole:
+          type: ["string", "null"]
+        detail:
+          type: ["string", "null"]
+        timestamp:
+          type: string
+          format: date-time

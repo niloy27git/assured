@@ -1,0 +1,2 @@
+- [Assured date-field convention](assured-date-fields.md) — Zod parses date fields as Date objects but DB stores as text; routes must call String() before insert/update.
+- [Assured typecheck order](assured-typecheck-order.md) — always run typecheck:libs before api-server typecheck after any lib/db schema change.
