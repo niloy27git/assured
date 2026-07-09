@@ -42,7 +42,7 @@ function Layout({ children }: { children: React.ReactNode }) {
         <div className="px-3 py-4 mb-4 flex items-center space-x-3">
           <ShieldCheck className="h-8 w-8 text-sidebar-primary" />
           <div>
-            <h1 className="text-xl font-bold font-sans text-sidebar-foreground tracking-tight leading-none">Assured</h1>
+            <h1 className="text-xl font-bold font-sans text-sidebar-foreground tracking-tight leading-none">Compliance Lite</h1>
             <p className="text-[10px] font-mono text-sidebar-foreground/50 tracking-widest uppercase mt-1">Audit Ready</p>
           </div>
         </div>
