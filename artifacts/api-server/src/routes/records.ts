@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
-import { db, recordItemsTable } from "@workspace/db";
-import { eq, and } from "drizzle-orm";
+import { supabase } from "../lib/supabase";
+import { toCamel, mapToCamel } from "../lib/camel";
 import { logAction } from "../lib/audit";
 import {
   CreateRecordItemBody,
@@ -12,7 +12,6 @@ import {
 const router: IRouter = Router();
 
 const CATEGORIES = ["enrolment", "wwcc", "staff", "medical", "attendance"] as const;
-type Category = typeof CATEGORIES[number];
 
 function computePosture(complete: number, total: number, missing: number): "green" | "amber" | "red" {
   if (missing > 0) return "red";
@@ -21,10 +20,11 @@ function computePosture(complete: number, total: number, missing: number): "gree
 }
 
 router.get("/records/readiness", async (req, res): Promise<void> => {
-  const rows = await db.select().from(recordItemsTable);
+  const { data: rows, error } = await supabase.from("record_items").select("*");
+  if (error) { res.status(500).json({ error: error.message }); return; }
 
   const categories = CATEGORIES.map((cat) => {
-    const items = rows.filter((r) => r.category === cat);
+    const items = (rows ?? []).filter((r) => r.category === cat);
     const complete = items.filter((r) => r.status === "complete").length;
     const missing = items.filter((r) => r.status === "missing" || r.status === "expired").length;
     const expiring = items.filter((r) => r.status === "expiring").length;
@@ -39,11 +39,11 @@ router.get("/records/readiness", async (req, res): Promise<void> => {
     };
   });
 
-  const totalItems = rows.length;
-  const completeItems = rows.filter((r) => r.status === "complete").length;
-  const overallScore = totalItems > 0 ? (completeItems / totalItems) * 100 : 100;
-  const missingAny = rows.some((r) => r.status === "missing" || r.status === "expired");
-  const expiringAny = rows.some((r) => r.status === "expiring");
+  const totalItems = (rows ?? []).length;
+  const completeItems = (rows ?? []).filter((r) => r.status === "complete").length;
+  const overallScore = totalItems > 0 ? Math.round((completeItems / totalItems) * 100) : 100;
+  const missingAny = (rows ?? []).some((r) => r.status === "missing" || r.status === "expired");
+  const expiringAny = (rows ?? []).some((r) => r.status === "expiring");
   const overallPosture: "green" | "amber" | "red" = missingAny ? "red" : expiringAny ? "amber" : "green";
 
   res.json({ overallScore, overallPosture, categories });
@@ -51,23 +51,35 @@ router.get("/records/readiness", async (req, res): Promise<void> => {
 
 router.get("/records/items", async (req, res): Promise<void> => {
   const params = ListRecordItemsQueryParams.safeParse(req.query);
-  let rows = await db.select().from(recordItemsTable);
+  let query = supabase.from("record_items").select("*");
   if (params.success) {
-    if (params.data.category) rows = rows.filter((r) => r.category === params.data.category);
-    if (params.data.status) rows = rows.filter((r) => r.status === params.data.status);
+    if (params.data.category) query = query.eq("category", params.data.category);
+    if (params.data.status) query = query.eq("status", params.data.status);
   }
-  res.json(rows);
+  const { data, error } = await query;
+  if (error) { res.status(500).json({ error: error.message }); return; }
+  res.json(mapToCamel((data ?? []) as Record<string, unknown>[]));
 });
 
 router.post("/records/items", async (req, res): Promise<void> => {
   const parsed = CreateRecordItemBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
-  const insertData = {
-    ...parsed.data,
-    expiryDate: parsed.data.expiryDate ? String(parsed.data.expiryDate) : undefined,
-  };
-  const [item] = await db.insert(recordItemsTable).values(insertData).returning();
-  await logAction({ action: "create", entity: "record_item", entityId: String(item.id), actor: "user", detail: item.subject });
+
+  const { data: rows, error } = await supabase
+    .from("record_items")
+    .insert({
+      category: parsed.data.category,
+      subject: parsed.data.subject,
+      description: parsed.data.description ?? null,
+      status: parsed.data.status ?? "complete",
+      expiry_date: parsed.data.expiryDate ? String(parsed.data.expiryDate) : null,
+      notes: parsed.data.notes ?? null,
+    })
+    .select();
+  if (error || !rows?.length) { res.status(500).json({ error: error?.message ?? "Insert failed" }); return; }
+
+  const item = toCamel(rows[0] as Record<string, unknown>);
+  await logAction({ action: "create", entity: "record_item", entityId: String(rows[0].id), actor: "user", detail: parsed.data.subject });
   res.status(201).json(item);
 });
 
@@ -76,14 +88,19 @@ router.patch("/records/items/:id", async (req, res): Promise<void> => {
   if (!params.success) { res.status(400).json({ error: params.error.message }); return; }
   const parsed = UpdateRecordItemBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
-  const updateData = {
-    ...parsed.data,
-    expiryDate: parsed.data.expiryDate ? String(parsed.data.expiryDate) : undefined,
-  };
-  const [item] = await db.update(recordItemsTable).set(updateData).where(eq(recordItemsTable.id, params.data.id)).returning();
-  if (!item) { res.status(404).json({ error: "Record item not found" }); return; }
-  await logAction({ action: "update", entity: "record_item", entityId: String(item.id), actor: "user" });
-  res.json(item);
+
+  const updateFields: Record<string, unknown> = {};
+  if (parsed.data.category !== undefined) updateFields.category = parsed.data.category;
+  if (parsed.data.subject !== undefined) updateFields.subject = parsed.data.subject;
+  if (parsed.data.description !== undefined) updateFields.description = parsed.data.description;
+  if (parsed.data.status !== undefined) updateFields.status = parsed.data.status;
+  if (parsed.data.expiryDate !== undefined) updateFields.expiry_date = parsed.data.expiryDate ? String(parsed.data.expiryDate) : null;
+  if (parsed.data.notes !== undefined) updateFields.notes = parsed.data.notes;
+
+  const { data: rows, error } = await supabase.from("record_items").update(updateFields).eq("id", params.data.id).select();
+  if (error || !rows?.length) { res.status(404).json({ error: "Record item not found" }); return; }
+  await logAction({ action: "update", entity: "record_item", entityId: String(params.data.id), actor: "user" });
+  res.json(toCamel(rows[0] as Record<string, unknown>));
 });
 
 export default router;

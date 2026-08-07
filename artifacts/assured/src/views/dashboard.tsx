@@ -1,5 +1,5 @@
 import { useGetDashboardSummary, useGetObligationsByArea, useGetRecentActivity, getGetDashboardSummaryQueryKey, getGetObligationsByAreaQueryKey, getGetRecentActivityQueryKey } from "@workspace/api-client-react";
-import { Link } from "wouter";
+import Link from "next/link";
 import { 
   ShieldAlert, 
   ShieldCheck, 

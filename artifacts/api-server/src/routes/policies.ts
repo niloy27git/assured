@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
-import { db, policiesTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { supabase } from "../lib/supabase";
+import { toCamel, mapToCamel } from "../lib/camel";
 import { logAction } from "../lib/audit";
 import {
   CreatePolicyBody,
@@ -16,11 +16,13 @@ const router: IRouter = Router();
 
 router.get("/policies", async (req, res): Promise<void> => {
   const params = ListPoliciesQueryParams.safeParse(req.query);
-  let rows = await db.select().from(policiesTable);
+  let query = supabase.from("policies").select("*");
   if (params.success && params.data.status) {
-    rows = rows.filter((r) => r.status === params.data.status);
+    query = query.eq("status", params.data.status);
   }
-  res.json(rows);
+  const { data, error } = await query;
+  if (error) { res.status(500).json({ error: error.message }); return; }
+  res.json(mapToCamel((data ?? []) as Record<string, unknown>[]));
 });
 
 router.post("/policies", async (req, res): Promise<void> => {
@@ -30,20 +32,32 @@ router.post("/policies", async (req, res): Promise<void> => {
   const reviewDue = new Date();
   reviewDue.setDate(reviewDue.getDate() + (parsed.data.reviewCadenceDays ?? 365));
 
-  const [policy] = await db.insert(policiesTable).values({
-    ...parsed.data,
-    nextReviewDue: reviewDue,
-  }).returning();
-  await logAction({ action: "create", entity: "policy", entityId: String(policy.id), actor: "user", detail: policy.title });
+  const { data: rows, error } = await supabase
+    .from("policies")
+    .insert({
+      title: parsed.data.title,
+      description: parsed.data.description ?? null,
+      status: parsed.data.status ?? "current",
+      obligation_ref: parsed.data.obligationRef ?? null,
+      review_cadence_days: parsed.data.reviewCadenceDays ?? 365,
+      last_reviewed_at: parsed.data.lastReviewedAt ? String(parsed.data.lastReviewedAt) : null,
+      next_review_due: reviewDue.toISOString(),
+      current_version: 1,
+    })
+    .select();
+  if (error || !rows?.length) { res.status(500).json({ error: error?.message ?? "Insert failed" }); return; }
+
+  const policy = toCamel(rows[0] as Record<string, unknown>);
+  await logAction({ action: "create", entity: "policy", entityId: String(rows[0].id), actor: "user", detail: parsed.data.title });
   res.status(201).json(policy);
 });
 
 router.get("/policies/:id", async (req, res): Promise<void> => {
   const params = GetPolicyParams.safeParse(req.params);
   if (!params.success) { res.status(400).json({ error: params.error.message }); return; }
-  const [policy] = await db.select().from(policiesTable).where(eq(policiesTable.id, params.data.id));
-  if (!policy) { res.status(404).json({ error: "Policy not found" }); return; }
-  res.json(policy);
+  const { data, error } = await supabase.from("policies").select("*").eq("id", params.data.id).single();
+  if (error || !data) { res.status(404).json({ error: "Policy not found" }); return; }
+  res.json(toCamel(data as Record<string, unknown>));
 });
 
 router.patch("/policies/:id", async (req, res): Promise<void> => {
@@ -52,20 +66,26 @@ router.patch("/policies/:id", async (req, res): Promise<void> => {
   const parsed = UpdatePolicyBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
-  const updateData: Partial<typeof parsed.data> & { nextReviewDue?: Date } = { ...parsed.data };
-  if (parsed.data.lastReviewedAt) {
-    const nextReview = new Date(parsed.data.lastReviewedAt);
-    const existing = await db.select().from(policiesTable).where(eq(policiesTable.id, params.data.id));
-    const cadence = existing[0]?.reviewCadenceDays ?? 365;
+  const updateFields: Record<string, unknown> = {};
+  if (parsed.data.title !== undefined) updateFields.title = parsed.data.title;
+  if (parsed.data.description !== undefined) updateFields.description = parsed.data.description;
+  if (parsed.data.status !== undefined) updateFields.status = parsed.data.status;
+  if (parsed.data.obligationRef !== undefined) updateFields.obligation_ref = parsed.data.obligationRef;
+  if (parsed.data.reviewCadenceDays !== undefined) updateFields.review_cadence_days = parsed.data.reviewCadenceDays;
+  if (parsed.data.lastReviewedAt !== undefined) {
+    updateFields.last_reviewed_at = String(parsed.data.lastReviewedAt);
+    updateFields.status = "current";
+    const { data: existing } = await supabase.from("policies").select("review_cadence_days").eq("id", params.data.id).single();
+    const cadence = (existing as Record<string, unknown>)?.review_cadence_days as number ?? 365;
+    const nextReview = new Date(parsed.data.lastReviewedAt as Date);
     nextReview.setDate(nextReview.getDate() + cadence);
-    updateData.nextReviewDue = nextReview;
-    updateData.status = "current" as const;
+    updateFields.next_review_due = nextReview.toISOString();
   }
 
-  const [policy] = await db.update(policiesTable).set(updateData).where(eq(policiesTable.id, params.data.id)).returning();
-  if (!policy) { res.status(404).json({ error: "Policy not found" }); return; }
-  await logAction({ action: "update", entity: "policy", entityId: String(policy.id), actor: "user" });
-  res.json(policy);
+  const { data: rows, error } = await supabase.from("policies").update(updateFields).eq("id", params.data.id).select();
+  if (error || !rows?.length) { res.status(404).json({ error: "Policy not found" }); return; }
+  await logAction({ action: "update", entity: "policy", entityId: String(params.data.id), actor: "user" });
+  res.json(toCamel(rows[0] as Record<string, unknown>));
 });
 
 router.post("/policies/:id/flag-superseded", async (req, res): Promise<void> => {
@@ -74,14 +94,14 @@ router.post("/policies/:id/flag-superseded", async (req, res): Promise<void> => 
   const parsed = FlagPolicySupersededBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
-  const [policy] = await db
-    .update(policiesTable)
-    .set({ status: "superseded", supersededReason: parsed.data.reason })
-    .where(eq(policiesTable.id, params.data.id))
-    .returning();
-  if (!policy) { res.status(404).json({ error: "Policy not found" }); return; }
-  await logAction({ action: "flag_superseded", entity: "policy", entityId: String(policy.id), actor: "user", detail: parsed.data.reason });
-  res.json(policy);
+  const { data: rows, error } = await supabase
+    .from("policies")
+    .update({ status: "superseded", superseded_reason: parsed.data.reason })
+    .eq("id", params.data.id)
+    .select();
+  if (error || !rows?.length) { res.status(404).json({ error: "Policy not found" }); return; }
+  await logAction({ action: "flag_superseded", entity: "policy", entityId: String(params.data.id), actor: "user", detail: parsed.data.reason });
+  res.json(toCamel(rows[0] as Record<string, unknown>));
 });
 
 export default router;

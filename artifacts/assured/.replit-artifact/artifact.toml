@@ -18,13 +18,12 @@ localPort = 24691
 run = "pnpm --filter @workspace/assured run dev"
 
 [services.production]
-build = [ "pnpm", "--filter", "@workspace/assured", "run", "build" ]
-publicDir = "artifacts/assured/dist/public"
-serve = "static"
 
-[[services.production.rewrites]]
-from = "/*"
-to = "/index.html"
+[services.production.build]
+args = ["pnpm", "--filter", "@workspace/assured", "run", "build"]
+
+[services.production.run]
+args = ["pnpm", "--filter", "@workspace/assured", "run", "start"]
 
 [services.env]
 PORT = "24691"

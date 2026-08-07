@@ -1,36 +1,40 @@
 import { Router, type IRouter } from "express";
-import { db, obligationsTable, incidentsTable, approvalRequestsTable, policiesTable, recordItemsTable, auditLogTable } from "@workspace/db";
-import { eq, and, sql, desc, not } from "drizzle-orm";
+import { supabase } from "../lib/supabase";
 
 const router: IRouter = Router();
 
 router.get("/dashboard/summary", async (req, res): Promise<void> => {
-  const [obligations, incidents, approvals, policies, records] = await Promise.all([
-    db.select().from(obligationsTable),
-    db.select().from(incidentsTable),
-    db.select({ count: sql<number>`count(*)` }).from(approvalRequestsTable).where(eq(approvalRequestsTable.status, "pending")),
-    db.select().from(policiesTable),
-    db.select().from(recordItemsTable),
+  const [
+    { data: obligations },
+    { data: incidents },
+    { data: approvals },
+    { data: policies },
+    { data: records },
+  ] = await Promise.all([
+    supabase.from("obligations").select("owning_agent, status"),
+    supabase.from("incidents").select("status"),
+    supabase.from("approval_requests").select("id").eq("status", "pending"),
+    supabase.from("policies").select("status"),
+    supabase.from("record_items").select("status"),
   ]);
 
-  const ratioObligations = obligations.filter((o) => o.owningAgent === "ratios");
-  const policyObligations = policies;
-  const incidentOpen = incidents.filter((i) => i.status === "open" || i.status === "overdue");
-  const recordsMissing = records.filter((r) => r.status === "missing" || r.status === "expired");
+  const ratioObligations = (obligations ?? []).filter((o) => o.owning_agent === "ratios");
+  const incidentOpen = (incidents ?? []).filter((i) => i.status === "open" || i.status === "overdue");
+  const recordsMissing = (records ?? []).filter((r) => r.status === "missing" || r.status === "expired");
 
   const ratioBreached = ratioObligations.filter((o) => o.status === "breached").length;
   const ratioAtRisk = ratioObligations.filter((o) => o.status === "at_risk").length;
   const ratiosPosture = ratioBreached > 0 ? "red" : ratioAtRisk > 0 ? "amber" : "green";
 
-  const policySuperseded = policyObligations.filter((p) => p.status === "superseded").length;
-  const policyReviewDue = policyObligations.filter((p) => p.status === "review_due").length;
+  const policySuperseded = (policies ?? []).filter((p) => p.status === "superseded").length;
+  const policyReviewDue = (policies ?? []).filter((p) => p.status === "review_due").length;
   const policiesPosture = policySuperseded > 0 ? "red" : policyReviewDue > 0 ? "amber" : "green";
 
   const incidentOverdue = incidentOpen.filter((i) => i.status === "overdue").length;
   const incidentsPosture = incidentOverdue > 0 ? "red" : incidentOpen.length > 0 ? "amber" : "green";
 
   const recordsMissingCount = recordsMissing.length;
-  const recordsExpiring = records.filter((r) => r.status === "expiring").length;
+  const recordsExpiring = (records ?? []).filter((r) => r.status === "expiring").length;
   const recordsPosture = recordsMissingCount > 0 ? "red" : recordsExpiring > 0 ? "amber" : "green";
 
   const postures = [ratiosPosture, policiesPosture, incidentsPosture, recordsPosture];
@@ -46,7 +50,7 @@ router.get("/dashboard/summary", async (req, res): Promise<void> => {
     policies: {
       posture: policiesPosture,
       summary: policySuperseded > 0 ? `${policySuperseded} superseded` : policyReviewDue > 0 ? `${policyReviewDue} review(s) due` : "All policies current",
-      count: policyObligations.length,
+      count: (policies ?? []).length,
     },
     incidents: {
       posture: incidentsPosture,
@@ -56,20 +60,21 @@ router.get("/dashboard/summary", async (req, res): Promise<void> => {
     records: {
       posture: recordsPosture,
       summary: recordsMissingCount > 0 ? `${recordsMissingCount} missing record(s)` : recordsExpiring > 0 ? `${recordsExpiring} expiring soon` : "All records complete",
-      count: records.length,
+      count: (records ?? []).length,
     },
-    pendingApprovals: Number(approvals[0]?.count ?? 0),
+    pendingApprovals: (approvals ?? []).length,
     openIncidents: incidentOpen.length,
     expiringItems: recordsExpiring,
   });
 });
 
 router.get("/dashboard/obligations-by-area", async (req, res): Promise<void> => {
-  const obligations = await db.select().from(obligationsTable);
-  const areas: Record<string, { compliant: number; atRisk: number; breached: number }> = {};
+  const { data: obligations, error } = await supabase.from("obligations").select("quality_area, status");
+  if (error) { res.status(500).json({ error: error.message }); return; }
 
-  for (const ob of obligations) {
-    const area = ob.qualityArea ?? "General";
+  const areas: Record<string, { compliant: number; atRisk: number; breached: number }> = {};
+  for (const ob of obligations ?? []) {
+    const area = ob.quality_area ?? "General";
     if (!areas[area]) areas[area] = { compliant: 0, atRisk: 0, breached: 0 };
     if (ob.status === "compliant") areas[area].compliant++;
     else if (ob.status === "at_risk") areas[area].atRisk++;
@@ -87,18 +92,19 @@ router.get("/dashboard/obligations-by-area", async (req, res): Promise<void> => 
 });
 
 router.get("/dashboard/recent-activity", async (req, res): Promise<void> => {
-  const entries = await db
-    .select()
-    .from(auditLogTable)
-    .orderBy(desc(auditLogTable.timestamp))
+  const { data: entries, error } = await supabase
+    .from("audit_log")
+    .select("*")
+    .order("timestamp", { ascending: false })
     .limit(20);
+  if (error) { res.status(500).json({ error: error.message }); return; }
 
   res.json(
-    entries.map((e) => ({
+    (entries ?? []).map((e) => ({
       id: e.id,
       action: e.action,
       entity: e.entity,
-      entityId: e.entityId,
+      entityId: e.entity_id,
       actor: e.actor,
       timestamp: e.timestamp,
       detail: e.detail,
